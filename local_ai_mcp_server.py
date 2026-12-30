@@ -106,7 +106,7 @@ def local_ai_pack(
     max_files: int | None = None,
     max_chars: int | None = None,
     no_model: bool = False,
-    profile: str = "default",
+    profile: str = "auto",
     base: str | None = None,
     incremental: bool = True,
 ) -> str:
@@ -119,7 +119,8 @@ def local_ai_pack(
     first-pass summarizing happen on the local machine instead of consuming
     Claude Code's own context budget. The result is a summary for
     orientation - verify referenced paths and excerpts against the actual
-    files before editing anything.
+    files before editing anything. Auto profile detects source-bearing dist;
+    select a specific profile only when automatic detection is unsuitable.
     """
     root = Path(path).expanduser().resolve()
     if not root.is_dir():

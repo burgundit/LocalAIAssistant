@@ -43,6 +43,7 @@ class HybridPack:
     mode: str
     index_hits: int = 0
     index_misses: int = 0
+    profile_name: str = "default"
 
     def wire_content(self) -> str:
         """Send the evidence once. Keep the full metrics and paths in the local file."""
@@ -59,7 +60,7 @@ class HybridPack:
         delivered = la.estimate_tokens(self.wire_content())
         legacy = la.estimate_tokens(self.pack.content)
         baseline = self.pack.scanned_tokens
-        return {"mode": self.mode, "scanned_files": self.pack.scanned_files,
+        return {"mode": self.mode, "profile": self.profile_name, "scanned_files": self.pack.scanned_files,
                 "scanned_estimated_tokens": baseline,
                 "selected_estimated_tokens": self.pack.input_tokens,
                 "delivered_estimated_tokens": delivered,
@@ -76,17 +77,20 @@ def build(root: Path, question: str, *, model: str | None = None,
           max_files: int | None = None, max_chars: int | None = None,
           no_model: bool = False, no_cache: bool = False,
           output: Path | None = None, worker: bool = False,
-          profile_name: str = "default", base: str | None = None,
+          profile_name: str = "auto", base: str | None = None,
           incremental: bool = False) -> HybridPack:
     root = root.expanduser().resolve()
     if not root.is_dir():
         raise ValueError("Project directory does not exist.")
     cfg = {} if worker else la.load_config(root)
     import lumi_projects as projects
-    profile = projects.profile(profile_name)
-    exclusions = (la.IGNORED_DIRS - set(profile["include_dirs"])) | {d.lower() for d in profile["exclude_dirs"]}
+    from lumi_scope import scan_scope
     only_paths = projects.changed_paths(root, base) if base is not None else None
-    if max_files is None and profile_name != "default":
+    profile_name, profile, exclusions, only_paths = scan_scope(
+        root, profile_name, configured=cfg.get("profile"),
+        base_dirs=la.IGNORED_DIRS, only_paths=only_paths,
+    )
+    if max_files is None and profile_name != "default" and "max_files" not in cfg:
         max_files = profile["max_files"]
     def setting(name, override=None):
         return cfg.get(name, la.DEFAULTS[name]) if override is None else override
@@ -115,7 +119,7 @@ def build(root: Path, question: str, *, model: str | None = None,
                 raise
             pack = generate(True)
             mode = "extract_after_local_error"
-        return HybridPack(pack, mode, index.hits if index else 0, index.misses if index else 0)
+        return HybridPack(pack, mode, index.hits if index else 0, index.misses if index else 0, profile_name)
     finally:
         if index:
             index.close()
@@ -132,7 +136,7 @@ def main():
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--max-files", type=int)
     p.add_argument("--max-chars", type=int)
-    p.add_argument("--profile",default="default")
+    p.add_argument("--profile", default="auto", choices=["auto", "default", "web-game", "unity", "canon"])
     p.add_argument("--base")
     p.add_argument("--incremental",action="store_true")
     r = sub.add_parser("plan")
