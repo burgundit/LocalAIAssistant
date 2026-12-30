@@ -229,3 +229,96 @@ Python 리터럴 검색으로 대체합니다. 구문 분석기가 아니므로 
 일치도 포함할 수 있고, 의미 검색은 기존 `local_ai_pack`을 사용합니다.
 
 ripgrep 설치 및 공식 배포: https://github.com/BurntSushi/ripgrep/releases
+
+## P1/P2: 개발환경 최적화 및 계측
+
+### 코드 심볼, 변경 영향도, 공통 문맥 캐시
+
+```powershell
+python lumi_index.py --path C:/projects/example-web --term calculate_fare
+python lumi_runtime.py test-plan web --base HEAD
+python lumi_runtime.py project-test web --base HEAD --approve
+python lumi_runtime.py project-test web --base HEAD --release --approve
+```
+
+`local_ai_symbols`는 Python AST와 JS/TS·C#·GDScript의 보수적 선언 탐색으로 파일명과
+줄 번호, 확인 가능한 내부 참조를 반환합니다. SQLite에는 원문이 아니라 파싱한
+메타데이터와 콘텐츠 해시만 저장합니다. 파일 내용을 다시 읽어 해시와 비밀값
+검사를 거치므로 수정 시각이 유지되어도 변경을 감지합니다. C# 네임스페이스 등
+정확히 해석하지 못하는 참조는 파일 의존관계로 단정하지 않습니다.
+
+테스트 선별은 **사용자 설정에 등록된** Node.js 테스트와 확인된 정적 로컬 import
+그래프에 한해 보수적으로 적용합니다. 삭제/미지원 파일, 동적 로드, 외부/별칭
+의존성, 범위가 불명인 변경, 설정 파일 변경 또는 출시 게이트는 전체 실행합니다.
+테스트 계획은 읽기 전용이고, 실행은 로컬에서 `--approve`를 준 경우에만 합니다.
+Canon 검증과 Unity의 명시적 `dotnet_test_project`는 전체 검사를 사용합니다.
+Unity EditMode/PlayMode와 실기기 게이트는 별도 유지합니다.
+프로필의 선택 결과는 검증 보조이지 완전한 정적 분석/테스트 커버리지 보증이 아닙니다.
+
+모델 요약 캐시는 Git common directory 기준으로 같은 저장소의 Worktree 간 공유하며,
+질문·모델 태그·선택된 발췌와 전체 소스 해시로 검증합니다. 개인 Lumi home의
+SQLite 파일에만 저장하고 프로젝트에는 별도 결과 팩만 남깁니다. 7일 만료,
+256개/8MiB 제한, 원본 변경 시 무효화, 오류 시 정상 처리로 대체합니다.
+같은 모델 태그를 새로운 가중치로 바꾸었다면 `--no-cache`로 다시 검증하세요.
+
+### 로컬 비밀값 검사와 모델 라우팅
+
+```powershell
+python lumi_runtime.py security-scan web --base HEAD --require-gitleaks
+python lumi_security.py --path C:/projects/example-web --base HEAD
+```
+
+Gitleaks는 공식 [GitHub releases](https://github.com/gitleaks/gitleaks/releases)에서
+사용자가 확인해 설치한 실행 파일만 사용합니다. Lumi는 원격 다운로드·업로드 없이
+변경된 텍스트를 로컬 stdin으로 전달하고 비밀값 자체나 외부 검사 로그를 출력하지 않습니다.
+미설치, 검사 오류, 건너뛴 파일은 통과로 표시하지 않습니다. 내장 고신뢰 패턴은
+추가 보호이며 전체 이력, 바이너리, 모든 자격증명 탐지까지 보장하지 않습니다.
+`security-scan`/테스트 실행 결과에서 실패·불완전 상태는 적절한 종료 코드를 냅니다.
+
+`local_ai_task_route`는 위치/심볼 검색, 테스트 계획, 보안 검사, 사용량 집계, 대시보드를
+모델 없는 결정론적 도구로 추천합니다. 문맥은 로컬 모델 또는 발췌, 복잡한 추론은
+승인과 예산을 만족한 경우에만 클라우드 경로를 제안합니다. 실제 실행/결제 권한은
+기존 로컬 승인 경계를 그대로 따릅니다.
+
+### CLI 실제 기록 비교 및 관제
+
+새 세션에서 같은 과제를 기존 방식과 최적화 방식으로 각각 실행한 뒤,
+명시적으로 고른 **별도** JSONL 로그만 비교합니다.
+
+```powershell
+python lumi_usage.py inspect --agent codex C:/example/rollout-before.jsonl
+python lumi_usage.py compare --agent codex --before C:/example/rollout-before.jsonl --after C:/example/rollout-after.jsonl --same-task --save
+python lumi_usage.py compare --agent claude --before C:/example/claude-before.jsonl --after C:/example/claude-after.jsonl --same-task --save
+python lumi_runtime.py dashboard
+```
+
+Codex는 세션 누적 카운터를 중복 합산하지 않고, Claude는 동일 요청의 복수 콘텐츠
+블록을 중복 합산하지 않습니다. 캐시 읽기/생성 및 출력 카운터를 별도 표시합니다.
+지원되는 로그 레코드만 읽으며 프롬프트·응답·식별자는 저장하지 않습니다.
+누락되거나 불완전한 기록은 정확한 A/B로 표시하지 않습니다. 세션 기록의 시각
+범위는 작업 지연 시간이 아닙니다. 실제로 잰 두 작업 시간을 전달하려면
+`--baseline-seconds`와 `--optimized-seconds`를 함께 사용합니다.
+CLI 기록은 모델 카운터이며 ChatGPT/Claude 구독 할당량이나 실제 청구 금액이 아닙니다.
+
+대시보드는 사용자 Lumi home의 `dashboard.html`에 저장됩니다. 30일 테스트/보안/인덱스
+집계, 로컬 작업자 heartbeat, 명시적 유료 API 예산, 추정 문맥량, 로컬 Ollama 실측,
+사용자 선택 CLI 세션 A/B를 분리해서 표시합니다.
+
+### 사용자 PC 안전 업데이트 및 직접 검증
+
+최신 GitHub의 최신 main 전체 SHA를 확인한 뒤, 이미 갱신한 로컬 Lumi 저장소의
+깨끗한 main에서 다음을 실행합니다.
+
+```powershell
+python update_lumi_pc.py --expected-commit <reviewed-40-character-main-SHA>
+```
+
+업데이트 도구가 설치된 기존 체크아웃에서 `--update`를 추가하면 지정한
+공개 Lumi 저장소 origin 확인, 깨끗한 main 확인, fetch 결과 SHA 대조,
+fast-forward만 허용합니다. 기존 작업·브랜치·설정을 강제로 변경하지 않습니다.
+필요한 경우만 `--install-dependencies`를 명시합니다.
+검증은 회귀 테스트, 기존 MCP 등록, 초기화(기존 비밀 재생성 금지), Ollama 실제
+`prompt_eval_count/eval_count` 및 정답률·경과 시간을 비교하는 합성 근거 과제,
+대시보드 순으로 진행합니다. 두 비교군이 모든 과제에서 정답일 때 품질 게이트가
+통과됩니다. 입력 토큰이 감소하지 않으면 절감 검증도 통과시키지 않습니다. 보고서에는 실제 Git 커밋·도구 설치 여부·계측 상태가 표시됩니다.
+장치나 모델이 없으면 실제 측정을 성공으로 꾸미지 않습니다.

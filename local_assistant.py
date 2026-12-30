@@ -459,7 +459,7 @@ def setting(args: argparse.Namespace, config: dict, name: str):
 def cache_key(question: str, model: str, selected: list[Candidate]) -> str:
     """Invalidate cached summaries whenever the question, model, or source changes."""
     digest = hashlib.sha256()
-    digest.update(b"local-assistant-v6\0")
+    digest.update(b"local-assistant-v7\0")
     digest.update(model.encode("utf-8"))
     digest.update(b"\0")
     digest.update(question.encode("utf-8"))
@@ -601,17 +601,30 @@ def generate_pack(
     used_model = not no_model
     output_path = resolve_output(root, output)
     key = cache_key(question, model, selected)
-    cache_path = output_path.parent / "cache" / f"{key}.md"
-    cache_hit = used_model and not no_cache and cache_path.is_file()
-    if cache_hit:
-        content = cache_path.read_text(encoding="utf-8")
-    elif used_model:
-        content = model_pack(question, selected, model)
-        if not no_cache:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(cache_path, content)
-    else:
-        content = deterministic_pack(question, selected)
+    # Shared summaries stay in the private Lumi home, not in Git worktrees.
+    # Cache identity includes the question, model, selected text and full source hashes.
+    cache = None
+    content = None
+    if used_model and not no_cache:
+        import sqlite3
+        from lumi_cache import SummaryCache
+        try:
+            cache = SummaryCache(root)
+            content = cache.get(key)
+        except (OSError, sqlite3.Error):
+            cache = None  # cache faults do not block the underlying task
+    if content is not None and lumi_scope.contains_secret(content):
+        content = None
+    cache_hit = content is not None
+    if not cache_hit:
+        content = model_pack(question, selected, model) if used_model else deterministic_pack(question, selected)
+        if lumi_scope.contains_secret(content):
+            content = deterministic_pack(question, selected)
+        if cache is not None:
+            try:
+                cache.put(key, content)
+            except (OSError, sqlite3.Error):
+                pass
 
     input_tokens = estimate_tokens(source_context)
     output_tokens = estimate_tokens(content)

@@ -59,6 +59,12 @@ def benchmark(model, *, invoke=None):
             "input_reduction_pct":round(100*(1-after/before),2),
             "baseline_correct":sum(r["full"]["correct"] for r in rows),
             "compact_correct":sum(r["compact"]["correct"] for r in rows),
+            "baseline_output_tokens":sum(r["full"]["output_tokens"] for r in rows),
+            "compact_output_tokens":sum(r["compact"]["output_tokens"] for r in rows),
+            "baseline_seconds":round(sum(r["full"]["seconds"] for r in rows),3),
+            "compact_seconds":round(sum(r["compact"]["seconds"] for r in rows),3),
+            "quality_passed":all(r["full"]["correct"] and r["compact"]["correct"] for r in rows),
+            "reduction_passed":after<before and all(r["full"]["correct"] and r["compact"]["correct"] for r in rows),
             "rows":rows,"billing":"Actual local model tokens. Not ChatGPT/Claude account usage."}
 
 

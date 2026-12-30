@@ -9,7 +9,9 @@ import platform
 import re
 import secrets
 import socket
+import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -133,6 +135,9 @@ def main():
     sub.add_parser("metrics")
     sub.add_parser("dashboard")
     s=sub.add_parser("project-test");s.add_argument("project");s.add_argument("--approve",action="store_true")
+    s.add_argument("--base");s.add_argument("--release",action="store_true")
+    s=sub.add_parser("test-plan");s.add_argument("project");s.add_argument("--base",default="HEAD");s.add_argument("--release",action="store_true")
+    s=sub.add_parser("security-scan");s.add_argument("project");s.add_argument("--base",default="HEAD");s.add_argument("--require-gitleaks",action="store_true")
     s=sub.add_parser("handoff");s.add_argument("project")
     b=sub.add_parser("budget"); b.add_argument("--set",type=int)
     s=sub.add_parser("submit"); s.add_argument("--kind",choices=["doctor","pack","ask","github","handoff"])
@@ -165,7 +170,20 @@ def main():
             value={"output":str(write_dashboard(store))}
         elif a.command=="project-test":
             root,entry=lumi_worker.project(cfg,a.project,False)
-            value=projects.project_test(root,entry,approved=a.approve)
+            value=projects.project_test(root,entry,approved=a.approve,base=a.base,release=a.release)
+            status="skip" if value["passed"] is None else ("passed" if value["passed"] else "failed")
+            store.record_operation("test",status,value["seconds"],value.get("test_count",0))
+        elif a.command=="test-plan":
+            from lumi_impact import plan
+            root,entry=lumi_worker.project(cfg,a.project,False)
+            value=plan(root,entry,a.base,release=a.release)
+        elif a.command=="security-scan":
+            from lumi_security import scan
+            root,entry=lumi_worker.project(cfg,a.project,False)
+            start=time.monotonic()
+            value=scan(root,a.base,require_gitleaks=a.require_gitleaks)
+            status={"passed":"passed","findings":"failed"}.get(value["status"],"partial")
+            store.record_operation("security",status,time.monotonic()-start,value["checked_text_files"])
         elif a.command=="handoff":
             _,entry=lumi_worker.project(cfg,a.project,False)
             value=projects.read_handoff(entry)
@@ -245,8 +263,12 @@ def main():
                 else:
                     lumi_worker.loop(q,key,cfg,remote=a.remote,storage=store);return 0
         emit(value)
+        if a.command=="project-test" and value.get("passed") is False:
+            return 1
+        if a.command=="security-scan":
+            return 1 if value["status"]=="findings" else (0 if value["status"]=="passed" else 2)
         return 0
-    except (OSError,ValueError,RuntimeError) as error:
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
         p.exit(2,str(error)+"\n")
     except KeyboardInterrupt:
         return 130
