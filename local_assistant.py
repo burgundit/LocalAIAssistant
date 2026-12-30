@@ -38,6 +38,13 @@ STOP_WORDS = {
     "the", "and", "for", "with", "from", "this", "that", "into", "find", "please",
     "관련", "파일", "파일을", "코드", "찾아", "요약", "요약해줘", "분석", "해줘", "대한", "어떻게", "있는",
 }
+KOREAN_ENDINGS = (
+    "하는지", "되는지", "했는지", "됐는지", "에서", "에게", "으로", "하는", "되는", "하고", "해서",
+    "을", "를", "은", "는", "이", "가", "에", "의", "로", "와", "과",
+)
+EXCERPT_LINES_BEFORE = 8
+EXCERPT_LINES_AFTER = 16
+PREVIEW_CHARS = 1_800
 DEFAULTS = {
     "model": "qwen2.5-coder:7b",
     "output": ".local-ai/context-pack.md",
@@ -61,6 +68,7 @@ class Candidate:
     relative: str
     text: str
     score: int
+    source: str = ""  # Full file text; excerpts are cut from it.
 
 
 def estimate_tokens(text: str) -> int:
@@ -70,10 +78,19 @@ def estimate_tokens(text: str) -> int:
     return max(1, round(ascii_count / 4 + non_ascii_count / 1.5))
 
 
+def strip_particle(term: str) -> str:
+    """Drop a Korean ending so that '도발에' also finds '도발'."""
+    for ending in KOREAN_ENDINGS:
+        if term.endswith(ending) and len(term) - len(ending) >= 2:
+            return term[: -len(ending)]
+    return term
+
+
 def query_terms(question: str) -> list[str]:
     """Turn a natural-language question into searchable words and remove filler words."""
     terms = re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}|[가-힣]{2,}", question.lower())
-    return list(dict.fromkeys(term for term in terms if term not in STOP_WORDS))
+    stems = (strip_particle(term) for term in terms if term not in STOP_WORDS)
+    return list(dict.fromkeys(stem for stem in stems if stem not in STOP_WORDS))
 
 
 def is_text_file(path: Path) -> bool:
@@ -110,9 +127,57 @@ def score_file(relative: str, text: str, terms: list[str]) -> int:
             score += 9
         occurrences = sample.count(term)
         score += min(occurrences, 12) * 2
-    if Path(relative).name.lower() in {"readme.md", "agents.md", "package.json", "pyproject.toml"}:
+    if score and Path(relative).name.lower() in {"readme.md", "agents.md", "package.json", "pyproject.toml"}:
         score += 2
     return score
+
+
+def excerpt(text: str, terms: list[str], budget: int) -> str:
+    """Keep the parts of a long file that match the question, with line numbers.
+
+    Terms that are rare in the file count more, so one line about the question
+    beats many lines that only repeat the class name.
+    """
+    if len(text) <= budget:
+        return text
+    lines = text.splitlines()
+    lowered = [line.lower() for line in lines]
+    hits = {term: [i for i, line in enumerate(lowered) if term in line] for term in terms}
+    weights = {term: len(found) ** -0.5 for term, found in hits.items() if found}
+    line_terms: dict[int, set[str]] = {}
+    for term in weights:
+        for index in hits[term]:
+            line_terms.setdefault(index, set()).add(term)
+
+    def window(index: int) -> range:
+        return range(max(0, index - EXCERPT_LINES_BEFORE), min(len(lines), index + EXCERPT_LINES_AFTER + 1))
+
+    def value(index: int) -> tuple[float, float]:
+        nearby = set().union(*(line_terms.get(i, set()) for i in window(index)))
+        return sum(weights[t] for t in nearby), sum(weights[t] for t in line_terms[index])
+
+    chosen: set[int] = set()
+    used = 0
+    for index in sorted(line_terms, key=lambda i: (*(-v for v in value(i)), i)):
+        if index in chosen:
+            continue
+        added = [i for i in window(index) if i not in chosen]
+        size = sum(len(lines[i]) + 1 for i in added) + 30  # 30: line-number marker
+        if used + size <= budget:
+            chosen.update(added)
+            used += size
+    if not chosen:
+        return text[:budget]
+
+    parts: list[str] = []
+    ordered = sorted(chosen)
+    start = 0
+    for position in range(1, len(ordered) + 1):
+        if position == len(ordered) or ordered[position] != ordered[position - 1] + 1:
+            block = ordered[start:position]
+            parts.append(f"[lines {block[0] + 1}-{block[-1] + 1}]\n" + "\n".join(lines[i] for i in block))
+            start = position
+    return "\n".join(parts)
 
 
 def candidate_category(item: Candidate) -> str:
@@ -186,11 +251,11 @@ def select_candidates(
         remaining = max_chars - used_chars
         if remaining <= 0:
             break
-        excerpt = item.text[: min(remaining, per_file_budget)]
-        if not excerpt:
+        text = excerpt(item.text, terms, min(remaining, per_file_budget))
+        if not text:
             continue
-        selected.append(Candidate(item.path, item.relative, excerpt, item.score))
-        used_chars += len(excerpt)
+        selected.append(Candidate(item.path, item.relative, text, item.score, item.text))
+        used_chars += len(text)
     return selected, scanned_files, scanned_tokens
 
 
@@ -217,7 +282,7 @@ def context_size(prompt: str, output_tokens: int) -> int:
     return min(MAX_CONTEXT, max(4096, -(-needed // 4096) * 4096))
 
 
-def fit_candidates(selected: list[Candidate], token_budget: int) -> list[Candidate]:
+def fit_candidates(selected: list[Candidate], token_budget: int, terms: list[str]) -> list[Candidate]:
     """Shorten excerpts evenly when they exceed what the model can read."""
     total = estimate_tokens(build_source_context(selected))
     if total <= token_budget:
@@ -225,8 +290,12 @@ def fit_candidates(selected: list[Candidate], token_budget: int) -> list[Candida
     # Korean uses more tokens per character, so shrink until the estimate fits.
     ratio = token_budget / total
     while True:
-        fitted = [Candidate(item.path, item.relative, item.text[: int(len(item.text) * ratio)], item.score)
-                  for item in selected]
+        fitted = [
+            Candidate(item.path, item.relative,
+                      excerpt(item.source or item.text, terms, int(len(item.text) * ratio)),
+                      item.score, item.source)
+            for item in selected
+        ]
         if ratio < 0.01 or estimate_tokens(build_source_context(fitted)) <= token_budget:
             return fitted
         ratio *= 0.9
@@ -251,8 +320,9 @@ def deterministic_pack(question: str, selected: list[Candidate]) -> str:
         "## Selected files",
         "",
     ]
+    terms = query_terms(question)
     for item in selected:
-        preview = "\n".join(item.text.splitlines()[:40])
+        preview = excerpt(item.source or item.text, terms, PREVIEW_CHARS)
         lines.extend([
             f"### `{item.relative}` (relevance {item.score})",
             "",
@@ -272,7 +342,7 @@ def deterministic_pack(question: str, selected: list[Candidate]) -> str:
 def model_pack(question: str, selected: list[Candidate], model: str) -> str:
     """Ask the local model for a short, evidence-based handoff summary."""
     readable = int((MAX_CONTEXT - PACK_OUTPUT_TOKENS) / TOKEN_MARGIN)
-    fitted = fit_candidates(selected, readable - estimate_tokens(question) - 500)
+    fitted = fit_candidates(selected, readable - estimate_tokens(question) - 500, query_terms(question))
     source_context = build_source_context(fitted)
     prompt = f"""You are Lumi, a local repository-reading assistant. You compress repository evidence for a senior coding agent.
 
@@ -355,7 +425,7 @@ def setting(args: argparse.Namespace, config: dict, name: str):
 def cache_key(question: str, model: str, selected: list[Candidate]) -> str:
     """Invalidate cached summaries whenever the question, model, or source changes."""
     digest = hashlib.sha256()
-    digest.update(b"local-assistant-v4\0")
+    digest.update(b"local-assistant-v5\0")
     digest.update(model.encode("utf-8"))
     digest.update(b"\0")
     digest.update(question.encode("utf-8"))
