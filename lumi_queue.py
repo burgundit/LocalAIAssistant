@@ -17,6 +17,8 @@ MAX_JOBS = 10_000
 
 def home() -> Path:
     path = Path(os.environ.get("LUMI_HOME", str(Path.home() / ".lumi"))).expanduser().resolve()
+    if any((parent/".git").exists() or (parent/".git").is_symlink() for parent in (path,*path.parents)):
+        raise ValueError("LUMI_HOME must be outside Git worktrees")
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if os.name != "nt":
         path.chmod(0o700)
@@ -69,6 +71,9 @@ class Storage:
                 created REAL NOT NULL, mode TEXT NOT NULL, baseline INTEGER,
                 delivered INTEGER, input_tokens INTEGER, output_tokens INTEGER,
                 cache_hit INTEGER);
+            CREATE TABLE IF NOT EXISTS operations(
+                created REAL NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+                seconds REAL NOT NULL, items INTEGER NOT NULL);
             """)
 
     @contextmanager
@@ -240,3 +245,21 @@ class Storage:
                 "SELECT mode,count(*) AS runs,sum(baseline) AS baseline,sum(delivered) AS delivered,"
                 "sum(input_tokens) AS input_tokens,sum(output_tokens) AS output_tokens,"
                 "sum(cache_hit) AS cache_hits FROM metrics GROUP BY mode ORDER BY mode")]
+
+    def record_operation(self,kind,status,seconds,items=0):
+        import math
+        if kind not in {"test","security","index","locator"} or status not in {"passed","failed","skip","partial","completed"}:
+            raise ValueError("Invalid operation type")
+        if (type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0
+                or type(items) is not int or items<0):
+            raise ValueError("Invalid operation metric")
+        with self.transaction() as db:
+            db.execute("INSERT INTO operations VALUES(?,?,?,?,?)",(time.time(),kind,status,seconds,items))
+            db.execute("DELETE FROM operations WHERE created<?",(time.time()-90*86400,))
+
+    def operations(self):
+        with self.connection() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT kind,status,count(*) AS runs,round(sum(seconds),3) AS seconds,"
+                "sum(items) AS items FROM operations WHERE created>? GROUP BY kind,status ORDER BY kind,status",
+                (time.time()-30*86400,))]

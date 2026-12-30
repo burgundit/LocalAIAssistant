@@ -74,13 +74,20 @@ def checked_path(root,relative):
     return path
 
 
-def project_test(root,entry,*,approved):
+def project_test(root,entry,*,approved,base=None,release=False):
     """Explicit local-only adapter for trusted project tests. No remote jobs."""
     if approved is not True:
         raise ValueError("Local project test execution requires explicit approval")
     kind=entry.get("profile")
+    plan = None
+    if base is not None:
+        from lumi_impact import plan as impact_plan
+        plan = impact_plan(root,entry,base,release=release)
+        if plan["mode"]=="skip":
+            return {"profile":kind,"mode":"skip","passed":None,"seconds":0,
+                    "reason":plan["reason"],"test_count":0}
     if kind=="web-game":
-        files=entry.get("node_tests")
+        files=plan["tests"] if plan is not None else entry.get("node_tests")
         if not isinstance(files,list) or not files or len(files)>30:
             raise ValueError("Configure node_tests with trusted relative file paths")
         paths=[checked_path(root,f) for f in files]
@@ -92,11 +99,18 @@ def project_test(root,entry,*,approved):
         if path.suffix!=".py":
             raise ValueError("Expected a Python validator")
         cmd=[sys.executable,str(path)]
+    elif kind=="unity":
+        path=checked_path(root,entry.get("dotnet_test_project"))
+        if path.suffix!=".csproj":
+            raise ValueError("Expected a configured .csproj test project")
+        # Deliberately does not claim to run Unity Edit/Play Mode.
+        cmd=["dotnet","test",str(path),"--no-restore"]
     else:
         raise ValueError("No test adapter for this profile")
     start=time.monotonic()
     proc=subprocess.run(cmd,cwd=root,check=False,timeout=600,capture_output=True,text=True,errors="replace")
     return {"profile":kind,"exit_code":proc.returncode,"passed":proc.returncode==0,
+            "mode":plan["mode"] if plan else "full","test_count":len(files) if kind=="web-game" else 1,
             "seconds":round(time.monotonic()-start,2)}
 
 

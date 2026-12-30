@@ -145,11 +145,62 @@ def local_ai_find(term: str, path: str = ".", profile: str = "auto", limit: int 
     No local model or cloud call. Use this when the identifier is known;
     inspect the indicated lines before editing.
     """
+    import time
+    start=time.monotonic()
     try:
-        return json.dumps(lumi_find.find(Path(path), term, profile_name=profile, limit=limit),
-                          ensure_ascii=False)
+        result=lumi_find.find(Path(path),term,profile_name=profile,limit=limit)
+        try:
+            metric_store().record_operation("locator","completed",time.monotonic()-start,len(result["hits"]))
+        except (OSError,ValueError,sqlite3.Error):
+            pass
+        return json.dumps(result,ensure_ascii=False)
     except (OSError, ValueError):
         return "Lumi lookup failed; check path, profile and literal identifier."
+
+
+@mcp.tool()
+def local_ai_symbols(term: str, path: str = ".", profile: str = "auto", limit: int = 30) -> str:
+    """Find indexed local symbols and relative import edges; no source/model call."""
+    import lumi_index
+    import time
+    start = time.monotonic()
+    try:
+        result=lumi_index.lookup(Path(path),term,limit,profile)
+        try:
+            metric_store().record_operation("index","completed",time.monotonic()-start,len(result["hits"]))
+        except (OSError,ValueError,sqlite3.Error):
+            pass
+        return json.dumps(result,ensure_ascii=False)
+    except (OSError,ValueError,sqlite3.Error):
+        return "Symbol lookup unavailable; use local_ai_find."
+
+
+@mcp.tool()
+def local_ai_test_plan(project: str, base: str = "HEAD", release: bool = False) -> str:
+    """Read-only plan for a PC-configured project. Does not run any tests."""
+    import lumi_worker
+    import lumi_impact
+    import subprocess
+    try:
+        root,entry=lumi_worker.project(lumi_worker.config(),project,False)
+        return json.dumps(lumi_impact.plan(root,entry,base,release=release),ensure_ascii=False)
+    except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError):
+        return "Test plan unavailable; verify trusted project registration."
+
+
+@mcp.tool()
+def local_ai_task_route(kind: str, model: str = la.DEFAULTS["model"], urgent: bool = False,
+                        cloud_authorized: bool = False, estimated_tokens: int = 0,
+                        remaining_tokens: int = 0) -> str:
+    """Deterministic-first local work routing. Advisory; never submits or spends."""
+    from lumi_hybrid_policy import task_route
+    try:
+        ready = hybrid.local_ready(model) if kind in {"draft","context","architecture","complex_review"} else False
+        return json.dumps(task_route(kind,local_ready=ready,
+                                     urgent=urgent,cloud_authorized=cloud_authorized,
+                                     estimated_tokens=estimated_tokens,remaining_tokens=remaining_tokens))
+    except ValueError:
+        return "Unsupported task kind or invalid budget."
 
 
 @mcp.tool()
