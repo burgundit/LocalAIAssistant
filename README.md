@@ -185,3 +185,31 @@ python .\local_assistant.py pack --path . --question "테스트 실패 분석" -
 표시되는 토큰은 문자 수 기반 추정치입니다. 실제 Codex/Claude 토큰 수와 정확히 같지는 않지만, 전체 파일을 전달했을 때와 압축 팩을 전달했을 때의 상대적인 크기를 확인하는 용도입니다.
 
 로컬 모델의 출력은 참고 자료입니다. 파일 수정, Git 작업, 테스트 실행과 최종 판단은 Codex 또는 Claude Code에서 수행하는 것을 권장합니다.
+
+## Lumi 2.0 하이브리드 통합 (1단계)
+
+기존 CLI, 전역 MCP 설치, 파일 검색·요약 캐시를 유지합니다. Claude Code와
+Codex의 기존 `local_ai_pack`은 선택된 Ollama 모델이 준비되어 있으면 로컬 요약을
+사용하고, PC의 모델이 없거나 호출이 실패하면 근거 발췌로 이어갑니다.
+전달되는 MCP 응답에는 중복 메트릭과 절대 프로젝트 경로를 빼고, 전체 컨텍스트 팩은
+기존 로컬 출력 파일에 남깁니다. 링크된 파일·폴더와 `.env.*`는 검색에서 제외합니다.
+일반 코드 안에 포함된 비밀값까지 자동으로 검출하는 기능은 아니므로 민감한
+프로젝트는 별도 검토가 필요합니다.
+
+```powershell
+python lumi_hybrid.py pack --path . --question "cache_key 동작 확인"
+python lumi_hybrid.py plan --requires-cloud --urgent --estimated-tokens 2000 --remaining-tokens 10000
+python -m unittest discover -v
+python benchmark_hybrid.py
+```
+
+`local_ai_route` 및 `plan`은 로컬 모델 준비 여부, 긴급성, 명시적 클라우드
+허용 및 추정 예산을 기준으로 실행 경로만 추천합니다. 허용 입력은 사용자의 실제
+승인을 대신하지 않습니다. `cloud`는 클라우드 호출을, `queue`는 영속 큐 등록을
+실행했다는 뜻이 아닙니다. 이 버전은 유료 API 호출, 예산 차감, 원격 작업 실행,
+Wake-on-LAN을 구현하지 않습니다. PC에 최신 코드를 받은 뒤 기존 MCP 세션을
+재시작해야 변경 사항이 반영됩니다.
+
+벤치마크는 합성 소스와 기존 팩 전체 문자 추정치 대비 실제 전달한 압축 응답의
+추정 토큰을 비교하며, 증거 심볼 보존도 검사합니다. 계정의 청구 토큰·실제 사용량
+절감률은 측정하지 않습니다.

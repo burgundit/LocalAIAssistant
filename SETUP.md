@@ -252,3 +252,17 @@ python local_assistant.py pack `
 - [Claude Code 설치](https://docs.anthropic.com/en/docs/claude-code/getting-started)
 - [Ollama Codex 통합](https://docs.ollama.com/integrations/codex)
 - [Ollama Claude Code 통합](https://docs.ollama.com/integrations/claude-code)
+
+## Lumi 2.0 통합 경로
+
+최신 저장소를 받은 다음 기존 Claude Code/Codex 세션을 재시작합니다. 기존
+`local_ai_pack`은 자동으로 로컬 모델을 확인하고, 사용할 수 없으면 코드 발췌를
+반환합니다. 기존 MCP 등록을 바꿀 필요가 없습니다. 실행 경로만 확인하려면
+`local_ai_route`를 호출합니다. 클라우드 승인 또는 예산을 자동으로 부여하거나
+원격 작업을 호출하지 않습니다.
+
+```powershell
+python lumi_hybrid.py plan
+python lumi_hybrid.py pack --path . --question "cache_key 동작 확인" --no-model
+python -m unittest discover -v
+```

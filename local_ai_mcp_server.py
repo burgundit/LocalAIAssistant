@@ -9,12 +9,14 @@ summarizing then happen on the local machine via local_ai_pack.
 
 from __future__ import annotations
 
+import json
 import urllib.error
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
 import local_assistant as la
+import lumi_hybrid as hybrid
 
 mcp = FastMCP("lumi")
 ASK_OUTPUT_TOKENS = 1500
@@ -96,28 +98,33 @@ def local_ai_pack(
         return f"프로젝트 경로를 찾을 수 없습니다: {root}"
 
     try:
-        config = la.load_config(root)
-    except ValueError as error:
-        return str(error)
+        result = hybrid.build(root, question, model=model, max_files=max_files,
+                              max_chars=max_chars, no_model=no_model)
+    except (LookupError, OSError, KeyError, ValueError, TypeError) as error:
+        return f"루미 컨텍스트 팩 실패: {error}"
 
-    resolved_model = model or config.get("model", la.DEFAULTS["model"])
-    resolved_max_files = int(max_files or config.get("max_files", la.DEFAULTS["max_files"]))
-    resolved_max_chars = int(max_chars or config.get("max_chars", la.DEFAULTS["max_chars"]))
-    max_chars_per_file = int(config.get("max_chars_per_file", la.DEFAULTS["max_chars_per_file"]))
-    max_file_bytes = int(config.get("max_file_bytes", la.DEFAULTS["max_file_bytes"]))
-    output = config.get("output", la.DEFAULTS["output"])
+    return result.wire_content()
 
-    try:
-        pack = la.generate_pack(
-            root, question, resolved_model, output, resolved_max_files, resolved_max_chars,
-            max_chars_per_file, max_file_bytes, no_model, no_cache=False,
-        )
-    except LookupError as error:
-        return str(error)
-    except (OSError, KeyError, urllib.error.URLError) as error:
-        return f"Ollama 호출 실패: {error}. no_model=True로 파일 선별만 받을 수 있습니다."
 
-    return pack.content
+@mcp.tool()
+def local_ai_route(
+    model: str = la.DEFAULTS["model"],
+    requires_cloud: bool = False,
+    urgent: bool = False,
+    estimated_tokens: int = 0,
+    cloud_authorized: bool = False,
+    remaining_tokens: int = 0,
+) -> str:
+    """Preview a route using PC model readiness, urgency, and token budget.
+
+    This is advisory: never executes cloud requests, reserves budget, or
+    submits jobs. cloud_authorized must reflect explicit user approval.
+    A queue result means defer the task, not that it has been persisted.
+    """
+    return json.dumps(hybrid.plan(model, requires_cloud=requires_cloud,
+                                  urgent=urgent, estimated_tokens=estimated_tokens,
+                                  cloud_authorized=cloud_authorized,
+                                  remaining_tokens=remaining_tokens), ensure_ascii=False)
 
 
 if __name__ == "__main__":

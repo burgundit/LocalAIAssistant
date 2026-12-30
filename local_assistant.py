@@ -96,7 +96,8 @@ def query_terms(question: str) -> list[str]:
 def is_text_file(path: Path) -> bool:
     """Allow source-like text while keeping credentials, keys, and local secrets out."""
     name = path.name.lower()
-    if name in SENSITIVE_FILENAMES or name.endswith((".pem", ".key", ".pfx", ".p12")):
+    if (name in SENSITIVE_FILENAMES or name.startswith(".env.")
+            or name.endswith((".pem", ".key", ".pfx", ".p12"))):
         return False
     return path.suffix.lower() in TEXT_EXTENSIONS or name in SPECIAL_FILENAMES
 
@@ -214,11 +215,14 @@ def select_candidates(
     scanned_files = 0
 
     for current_root, dirs, files in os.walk(root):
-        dirs[:] = [directory for directory in dirs if directory.lower() not in IGNORED_DIRS]
         base = Path(current_root)
+        dirs[:] = [directory for directory in dirs
+                   if directory.lower() not in IGNORED_DIRS
+                   and not (base / directory).is_symlink()
+                   and not getattr(base / directory, "is_junction", lambda: False)()]
         for filename in files:
             path = base / filename
-            if not is_text_file(path):
+            if path.is_symlink() or not is_text_file(path):
                 continue
             text = read_text(path, max_file_bytes)
             if text is None:
