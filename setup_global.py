@@ -9,7 +9,6 @@ the rule block. Text outside the markers is never changed.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -65,6 +64,15 @@ def update_file(path: Path, remove: bool = False) -> bool:
     return True
 
 
+def server_ready() -> bool:
+    """Check the real import: mcp 2.x is installed but cannot run this server."""
+    try:
+        from mcp.server.fastmcp import FastMCP  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def register(agent: str) -> str:
     """Register the MCP server unless this agent already has it under any name."""
     executable = shutil.which(agent)
@@ -92,7 +100,7 @@ def main() -> int:
     parser.add_argument("--remove", action="store_true", help="개인 지침에서 루미 규칙 제거 (MCP 등록은 유지)")
     args = parser.parse_args()
 
-    if not args.remove and importlib.util.find_spec("mcp") is None:
+    if not args.remove and not server_ready():
         print("먼저 실행하세요: python -m pip install -r requirements.txt", file=sys.stderr)
         return 1
 
