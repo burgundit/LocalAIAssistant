@@ -43,12 +43,33 @@ python local_assistant.py doctor
 
 | PC | 모델 | 명령에 추가할 값 |
 | --- | --- | --- |
-| RAM 16GB, GPU 없음 | `qwen2.5-coder:3b` | `--max-files 6 --max-chars 30000` |
-| VRAM 6–8GB | `qwen2.5-coder:7b` | `--max-files 10 --max-chars 50000` |
+| RAM 16GB, GPU 없음 | `qwen2.5-coder:3b` | `--max-chars 30000` |
+| VRAM 6–8GB | `qwen2.5-coder:7b` | `--max-chars 50000` |
 | VRAM 10–12GB, RAM 32GB | `qwen2.5-coder:7b` | 기본값 |
 | VRAM 16GB 이상, RAM 32GB 이상 | `qwen2.5-coder:14b` | 모델별 컨텍스트 한도 확인 |
 
 CPU 전용 PC는 첫 응답이 느릴 수 있습니다. 먼저 `--no-model`로 파일 선택이 맞는지 확인한 다음, 질문과 파일 수를 줄여 실행하세요. 14B 모델이 느리거나 메모리를 많이 사용하면 7B 모델로 내리면 됩니다.
+
+## 가장 쉬운 연결: 모든 프로젝트에 한 번에 적용
+
+LocalAIAssistant 폴더에서 한 번만 실행합니다. 폴더를 옮겼다면 MCP를 새 경로로 다시 등록해야 합니다.
+
+```powershell
+python -m pip install -r requirements.txt
+python setup_global.py
+```
+
+- Claude Code: `~/.claude/CLAUDE.md`에 루미 사용 규칙을 추가하고 MCP 서버를 사용자 범위로 등록합니다.
+- Codex: `~/.codex/AGENTS.md`에 같은 규칙을 추가하고 MCP 서버를 등록합니다.
+- 기존 지침은 그대로 두고 `lumi:begin`과 `lumi:end` 사이만 관리합니다. 규칙을 빼려면 `python setup_global.py --remove`를 실행합니다.
+
+실행 후 Claude Code와 Codex를 새로 시작하세요.
+
+ChatGPT나 Claude의 **웹·모바일 채팅**은 이 방식으로 PC의 루미를 호출할 수 없습니다. 파일을 여러 개 올리는 대신 아래처럼 요약을 복사해 붙여 넣으세요.
+
+```powershell
+.\Ask-LocalAssistant.ps1 -Question "LoginService 로그인 오류 원인" -Path C:\path\to\your-project -Copy
+```
 
 ## 4. 권장 방식: Codex·Claude Code에 요약 팩 붙여 넣기
 
