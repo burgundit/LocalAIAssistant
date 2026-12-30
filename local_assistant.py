@@ -46,6 +46,9 @@ DEFAULTS = {
     "max_chars_per_file": 20_000,
     "max_file_bytes": 300_000,
 }
+MAX_CONTEXT = 32_768  # Context limit of the recommended qwen2.5-coder models.
+PACK_OUTPUT_TOKENS = 700
+TOKEN_MARGIN = 1.3  # estimate_tokens is rough; leave room for undercounting.
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -208,6 +211,27 @@ def ollama_tags(timeout: int = 5) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
+def context_size(prompt: str, output_tokens: int) -> int:
+    """Request enough context: Ollama's default (often 4096) silently cuts the prompt."""
+    needed = round(estimate_tokens(prompt) * TOKEN_MARGIN) + output_tokens
+    return min(MAX_CONTEXT, max(4096, -(-needed // 4096) * 4096))
+
+
+def fit_candidates(selected: list[Candidate], token_budget: int) -> list[Candidate]:
+    """Shorten excerpts evenly when they exceed what the model can read."""
+    total = estimate_tokens(build_source_context(selected))
+    if total <= token_budget:
+        return selected
+    # Korean uses more tokens per character, so shrink until the estimate fits.
+    ratio = token_budget / total
+    while True:
+        fitted = [Candidate(item.path, item.relative, item.text[: int(len(item.text) * ratio)], item.score)
+                  for item in selected]
+        if ratio < 0.01 or estimate_tokens(build_source_context(fitted)) <= token_budget:
+            return fitted
+        ratio *= 0.9
+
+
 def build_source_context(selected: list[Candidate]) -> str:
     chunks = []
     for item in selected:
@@ -247,14 +271,16 @@ def deterministic_pack(question: str, selected: list[Candidate]) -> str:
 
 def model_pack(question: str, selected: list[Candidate], model: str) -> str:
     """Ask the local model for a short, evidence-based handoff summary."""
-    source_context = build_source_context(selected)
+    readable = int((MAX_CONTEXT - PACK_OUTPUT_TOKENS) / TOKEN_MARGIN)
+    fitted = fit_candidates(selected, readable - estimate_tokens(question) - 500)
+    source_context = build_source_context(fitted)
     prompt = f"""You are Lumi, a local repository-reading assistant. You compress repository evidence for a senior coding agent.
-
-User task:
-{question}
 
 Repository excerpts:
 {source_context}
+
+User task:
+{question}
 
 First repeat the user task exactly in the '작업 요약' section. Produce a compact Markdown context pack in Korean. Preserve exact file paths, symbol names, configuration keys, error messages, and important values. Include only evidence supported by the excerpts. If the excerpts do not answer the task, say '제공된 발췌에서 확인하지 못함' instead of guessing. Never invent a filename, class, error, or execution step. Use these sections:
 1. 작업 요약
@@ -270,7 +296,11 @@ Never claim that you ran tests or commands. Never instruct the agent to trust th
             "model": model,
             "prompt": prompt,
             "stream": False,
-            "options": {"temperature": 0.1, "num_predict": 700},
+            "options": {
+                "temperature": 0.1,
+                "num_predict": PACK_OUTPUT_TOKENS,
+                "num_ctx": context_size(prompt, PACK_OUTPUT_TOKENS),
+            },
         },
     )
     response = result["response"].strip()
@@ -325,7 +355,7 @@ def setting(args: argparse.Namespace, config: dict, name: str):
 def cache_key(question: str, model: str, selected: list[Candidate]) -> str:
     """Invalidate cached summaries whenever the question, model, or source changes."""
     digest = hashlib.sha256()
-    digest.update(b"local-assistant-v3\0")
+    digest.update(b"local-assistant-v4\0")
     digest.update(model.encode("utf-8"))
     digest.update(b"\0")
     digest.update(question.encode("utf-8"))

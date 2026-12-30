@@ -1,8 +1,15 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import local_assistant
 from local_assistant import (
+    MAX_CONTEXT,
+    Candidate,
+    context_size,
+    fit_candidates,
+    model_pack,
     cache_key,
     estimate_tokens,
     generate_pack,
@@ -89,6 +96,26 @@ class LocalAssistantTests(unittest.TestCase):
             first = type("Item", (), {"relative": "a.py", "text": "one"})()
             second = type("Item", (), {"relative": "a.py", "text": "two"})()
             self.assertNotEqual(cache_key("q", "m", [first]), cache_key("q", "m", [second]))
+
+    def test_context_size_covers_prompt_and_stays_within_model_limit(self):
+        self.assertEqual(context_size("짧은 질문", 500), 4096)
+        prompt = "a" * 60_000
+        self.assertGreaterEqual(context_size(prompt, 700), estimate_tokens(prompt) + 700)
+        self.assertEqual(context_size("가" * 200_000, 700), MAX_CONTEXT)
+
+    def test_model_pack_sends_everything_within_requested_context(self):
+        selected = [Candidate(Path(f"{i}.md"), f"{i}.md", "가" * 16_000, 1) for i in range(5)]
+        with mock.patch.object(local_assistant, "ollama_request", return_value={"response": "요약"}) as request:
+            model_pack("질문 원문", selected, "m")
+        payload = request.call_args.args[1]
+        options = payload["options"]
+        self.assertIn("질문 원문", payload["prompt"])
+        self.assertTrue(all(f"FILE: {i}.md" in payload["prompt"] for i in range(5)))
+        self.assertLessEqual(estimate_tokens(payload["prompt"]) + options["num_predict"], options["num_ctx"])
+
+    def test_fit_candidates_leaves_small_input_unchanged(self):
+        selected = [Candidate(Path("a.md"), "a.md", "text", 1)]
+        self.assertIs(fit_candidates(selected, 1000), selected)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from mcp.server.fastmcp import FastMCP
 import local_assistant as la
 
 mcp = FastMCP("lumi")
+ASK_OUTPUT_TOKENS = 1500
 
 
 @mcp.tool()
@@ -58,7 +59,11 @@ def local_ai_ask(question: str, model: str = la.DEFAULTS["model"]) -> str:
                 "model": model,
                 "prompt": question,
                 "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 500},
+                "options": {
+                    "temperature": 0.2,
+                    "num_predict": ASK_OUTPUT_TOKENS,
+                    "num_ctx": la.context_size(question, ASK_OUTPUT_TOKENS),
+                },
             },
         )
     except (OSError, urllib.error.URLError) as error:
