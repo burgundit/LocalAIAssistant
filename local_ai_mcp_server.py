@@ -18,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 import local_assistant as la
 import lumi_hybrid as hybrid
+import lumi_find
 from lumi_queue import home, Storage
 from lumi_crypto import open_envelope
 from lumi_runtime import queue_access, submit
@@ -134,6 +135,21 @@ def local_ai_pack(
 
     record_pack(result)
     return result.wire_content()
+
+
+@mcp.tool()
+def local_ai_find(term: str, path: str = ".", profile: str = "auto", limit: int = 25) -> str:
+    """Find an exact class/function/identifier locally using ripgrep or Python.
+
+    Returns only safe relative file paths and line numbers, not source text.
+    No local model or cloud call. Use this when the identifier is known;
+    inspect the indicated lines before editing.
+    """
+    try:
+        return json.dumps(lumi_find.find(Path(path), term, profile_name=profile, limit=limit),
+                          ensure_ascii=False)
+    except (OSError, ValueError):
+        return "Lumi lookup failed; check path, profile and literal identifier."
 
 
 @mcp.tool()

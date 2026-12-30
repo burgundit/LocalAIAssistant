@@ -213,3 +213,19 @@ python lumi_dev.py --path C:/projects/example release --token <claim-result-toke
 [ripgrep](https://github.com/BurntSushi/ripgrep),
 [SQLite](https://sqlite.org/), [Gitleaks](https://github.com/gitleaks/gitleaks),
 [Ruff](https://github.com/astral-sh/ruff).
+
+### 모델을 사용하지 않는 빠른 식별자 검색
+
+```powershell
+python lumi_find.py --path C:/projects/example --term retry_save --limit 20
+```
+
+MCP의 `local_ai_find(term, path, profile, limit)`도 같은 기능을 제공합니다.
+실제 함수·클래스·변수명을 알고 있다면 큰 문맥 팩이나 Ollama 대신 먼저 사용하세요.
+설치된 오픈소스 ripgrep을 로컬에서 이용해 해당 문자열이 있는 파일만 고르고,
+Python으로 다시 비밀값 여부와 일치 줄 번호를 확인합니다. 결과는 상대적 파일명과
+줄 번호 최대 50개이며 원문을 내보내지 않습니다. ripgrep이 없거나 실패하면 동등한
+Python 리터럴 검색으로 대체합니다. 구문 분석기가 아니므로 주석이나 테스트의
+일치도 포함할 수 있고, 의미 검색은 기존 `local_ai_pack`을 사용합니다.
+
+ripgrep 설치 및 공식 배포: https://github.com/BurntSushi/ripgrep/releases
