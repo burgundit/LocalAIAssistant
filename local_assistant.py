@@ -18,6 +18,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import lumi_scope
+
 
 TEXT_EXTENSIONS = {
     ".cs", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".kt", ".swift",
@@ -216,11 +218,16 @@ def select_candidates(
     scanned_tokens = 0
     scanned_files = 0
 
-    exclusions = IGNORED_DIRS if ignored_dirs is None else ignored_dirs
+    exclusions = (IGNORED_DIRS if ignored_dirs is None else ignored_dirs) | lumi_scope.PRIVATE_DIRS
+    allowed_dirs = None
+    if only_paths is not None:
+        allowed_dirs = {parent.as_posix() for relative in only_paths
+                        for parent in Path(relative).parents}
     for current_root, dirs, files in os.walk(root):
         base = Path(current_root)
         dirs[:] = [directory for directory in dirs
                    if directory.lower() not in exclusions
+                   and (allowed_dirs is None or (base / directory).relative_to(root).as_posix() in allowed_dirs)
                    and not (base / directory).is_symlink()
                    and not getattr(base / directory, "is_junction", lambda: False)()]
         for filename in files:
@@ -228,10 +235,10 @@ def select_candidates(
             if path.is_symlink() or not is_text_file(path):
                 continue
             relative = path.relative_to(root).as_posix()
-            if only_paths is not None and relative not in only_paths:
+            if (only_paths is not None and relative not in only_paths) or not lumi_scope.safe_relative(relative):
                 continue
             text = read_text(path, max_file_bytes)
-            if text is None:
+            if text is None or lumi_scope.contains_secret(text):
                 continue
             scanned_files += 1
             score, count = (score_cache.score(relative, text, terms) if score_cache is not None
@@ -572,6 +579,11 @@ def generate_pack(
     *, only_paths=None, ignored_dirs=None, score_cache=None,
 ) -> Pack:
     """Build a context pack; shared by the CLI and the MCP server so both stay in sync."""
+    if ignored_dirs is None:
+        _, _, ignored_dirs, only_paths = lumi_scope.scan_scope(
+            root, configured=load_config(root).get("profile"),
+            base_dirs=IGNORED_DIRS, only_paths=only_paths,
+        )
     selected, scanned_files, scanned_tokens = select_candidates(
         root, question, max_files, max_chars, max_chars_per_file, max_file_bytes,
         only_paths=only_paths, ignored_dirs=ignored_dirs, score_cache=score_cache
@@ -660,6 +672,9 @@ def command_pack(args: argparse.Namespace) -> int:
     except LookupError as error:
         print(str(error), file=sys.stderr)
         return 3
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     except (OSError, KeyError, urllib.error.URLError, json.JSONDecodeError) as error:
         print(f"Ollama 호출 실패: {error}", file=sys.stderr)
         print("--no-model 옵션으로 파일 선별만 실행할 수 있습니다.", file=sys.stderr)

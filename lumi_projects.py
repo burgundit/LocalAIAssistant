@@ -13,18 +13,7 @@ from pathlib import Path
 import local_assistant as la
 from lumi_queue import home
 
-PROFILES={
-    "default":{"include_dirs":[],"exclude_dirs":[],"max_files":5},
-    "web-game":{"include_dirs":["dist"],"exclude_dirs":["captures","screenshots"],"max_files":8},
-    "unity":{"include_dirs":[],"exclude_dirs":["Temp","Obj","Builds","Logs","UserSettings"],"max_files":6},
-    "canon":{"include_dirs":[],"exclude_dirs":["art","media"],"max_files":8},
-}
-
-
-def profile(name):
-    if name not in PROFILES:
-        raise ValueError("Unknown profile")
-    return PROFILES[name]
+from lumi_scope import PROFILES, profile
 
 
 def git(root,*args):

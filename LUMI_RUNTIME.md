@@ -55,8 +55,8 @@ Ollama가 없거나 모델이 준비되지 않으면 실패를 명시하고 수�
 }
 ```
 
-프로필은 `default`, `web-game`, `unity`, `canon`을 지원합니다.
-웹 프로필만 `dist`를 포함하며, 공통 비밀 파일과 링크 제외 규칙은 유지됩니다.
+로컬 MCP/CLI는 기본 `auto` 프로필을 사용하며 `default`, `web-game`, `unity`, `canon`을 명시할 수 있습니다. `.localassistant.json`에 `"profile": "web-game"`처럼 지정하면 자동 선택보다 우선합니다. 원격 작업자는 기존대로 사용자 설정의 명시 프로필만 사용합니다.
+웹 프로필만 `dist`를 포함합니다. Git 작업 트리는 추적 파일과 Git이 무시하지 않는 신규 파일만 읽고, 비밀 경로·고신뢰 비밀값 패턴·링크는 제외합니다. 추적된 파일도 비밀 검사 대상이며, 패턴 검사가 모든 비밀정보를 탐지한다는 보장은 없습니다. 회사·개인 자료의 검색 및 전송은 허용된 별칭/경로에서만 하십시오.
 프로필·경로는 사용자 PC에서 설정하고 원격 요청은 별칭만 지정합니다.
 로컬 테스트 어댑터는 PC 사용자가 명시적으로 실행할 때만 동작하며,
 원격 큐에서 테스트/임의 명령 실행을 허용하지 않습니다.
@@ -187,3 +187,29 @@ enabled, mac, broadcast를 지정하고 `python lumi_runtime.py wake <alias>`를
 않습니다. 보안 검사는 코드와 회귀 테스트 범위이며 독립 침투 시험은 아닙니다.
 실제 사용자 Windows/Ollama, 원격 TLS 배포, 실제 WOL 및 API 청구 데이터는
 환경을 구성한 뒤 각각 검증해야 합니다.
+
+## 로컬 협업 도구
+
+`python lumi_dev.py tools`는 무료 로컬 도구의 설치 여부만 표시합니다.
+Git과 SQLite를 기본으로 사용하고, ripgrep(`rg`)은 에이전트가 파일 위치를 알고 있을 때
+빠르게 검색하는 용도입니다. Gitleaks와 Ruff는 사용자가 공식 출처에서 설치하면 별도
+정적 검사에 활용할 수 있습니다. Lumi는 외부 도구나 액션을 자동 다운로드하지 않습니다.
+도구가 없어도 기본 탐색과 테스트는 동작합니다.
+
+```powershell
+python lumi_dev.py --path C:/projects/example status
+python lumi_dev.py --path C:/projects/example claim --agent codex --task issue-42 --scope src/core --minutes 60
+python lumi_dev.py --path C:/projects/example release --token <claim-result-token>
+```
+
+로컬 임대는 동일 Git common directory를 공유하는 Worktree 간 경로 중첩을
+트랜잭션으로 검사하며, `.`는 저장소 전체를 뜻합니다. 임대는 코드 수정 자체를
+강제 차단하지 않는 협업 규약입니다. 토큰은 본인만 보관하고 작업 종료 시 해제합니다.
+최대 4시간 후 자동 만료되므로 필요하면 새 임대를 얻기 전 작업 상태를 재확인합니다.
+별도 클론·PC·클라우드 간에는 전파되지 않으며 GitHub 이슈 및 Draft PR의
+소유권을 추가로 확인해야 합니다. 기존 프로젝트의 작업 잠금이나 배포 정책을 대체하지 않습니다.
+
+공개 오픈소스 참고: [Git](https://github.com/git/git),
+[ripgrep](https://github.com/BurntSushi/ripgrep),
+[SQLite](https://sqlite.org/), [Gitleaks](https://github.com/gitleaks/gitleaks),
+[Ruff](https://github.com/astral-sh/ruff).
