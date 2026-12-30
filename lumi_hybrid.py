@@ -14,7 +14,10 @@ from lumi_hybrid_policy import Job, Route, route
 def local_ready(model: str) -> bool:
     """Check the selected model, not just whether the PC answers."""
     try:
+        if not isinstance(model,str) or "cloud" in model.lower():
+            return False
         return any(isinstance(item, dict) and item.get("name") == model
+                   and not item.get("remote_host") and not item.get("remote_model")
                    for item in la.ollama_tags(timeout=3).get("models", []))
     except (OSError, ValueError, TypeError, AttributeError):
         return False
@@ -38,6 +41,8 @@ def plan(model: str, *, requires_cloud: bool = False, urgent: bool = False,
 class HybridPack:
     pack: la.Pack
     mode: str
+    index_hits: int = 0
+    index_misses: int = 0
 
     def wire_content(self) -> str:
         """Send the evidence once. Keep the full metrics and paths in the local file."""
@@ -62,17 +67,27 @@ class HybridPack:
                 "legacy_to_delivered_reduction_pct": round(100 * (1 - delivered / legacy), 2),
                 "scanned_to_delivered_reduction_pct":
                     round(100 * (1 - delivered / baseline), 2) if baseline else None,
-                "cache_hit": self.pack.cache_hit, "cloud_executed": False,
+                "cache_hit": self.pack.cache_hit, "index_hits": self.index_hits,
+                "index_misses": self.index_misses, "cloud_executed": False,
                 "measurement": "Estimated text tokens, not account usage."}
 
 
 def build(root: Path, question: str, *, model: str | None = None,
           max_files: int | None = None, max_chars: int | None = None,
-          no_model: bool = False, no_cache: bool = False) -> HybridPack:
+          no_model: bool = False, no_cache: bool = False,
+          output: Path | None = None, worker: bool = False,
+          profile_name: str = "default", base: str | None = None,
+          incremental: bool = False) -> HybridPack:
     root = root.expanduser().resolve()
     if not root.is_dir():
         raise ValueError("Project directory does not exist.")
-    cfg = la.load_config(root)
+    cfg = {} if worker else la.load_config(root)
+    import lumi_projects as projects
+    profile = projects.profile(profile_name)
+    exclusions = (la.IGNORED_DIRS - set(profile["include_dirs"])) | {d.lower() for d in profile["exclude_dirs"]}
+    only_paths = projects.changed_paths(root, base) if base is not None else None
+    if max_files is None and profile_name != "default":
+        max_files = profile["max_files"]
     def setting(name, override=None):
         return cfg.get(name, la.DEFAULTS[name]) if override is None else override
     selected_model = model or setting("model")
@@ -87,17 +102,23 @@ def build(root: Path, question: str, *, model: str | None = None,
     decision = route(Job(), local_ready=available)
     use_model = decision is Route.LOCAL
     mode = "local_model" if use_model else ("extract_requested" if no_model else "extract_offline")
+    index = projects.ScoreCache(root) if incremental and not no_cache else None
     def generate(extract):
-        return la.generate_pack(root, question, selected_model, setting("output"),
-                                *limits, no_model=extract, no_cache=no_cache)
+        return la.generate_pack(root, question, selected_model, str(output or setting("output")),
+                                *limits, no_model=extract, no_cache=no_cache,
+                                only_paths=only_paths, ignored_dirs=exclusions, score_cache=index)
     try:
-        pack = generate(not use_model)
-    except (OSError, KeyError, ValueError, urllib.error.URLError):
-        if not use_model:
-            raise
-        pack = generate(True)
-        mode = "extract_after_local_error"
-    return HybridPack(pack, mode)
+        try:
+            pack = generate(not use_model)
+        except (OSError, KeyError, ValueError, urllib.error.URLError):
+            if not use_model:
+                raise
+            pack = generate(True)
+            mode = "extract_after_local_error"
+        return HybridPack(pack, mode, index.hits if index else 0, index.misses if index else 0)
+    finally:
+        if index:
+            index.close()
 
 
 def main():
@@ -111,6 +132,9 @@ def main():
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--max-files", type=int)
     p.add_argument("--max-chars", type=int)
+    p.add_argument("--profile",default="default")
+    p.add_argument("--base")
+    p.add_argument("--incremental",action="store_true")
     r = sub.add_parser("plan")
     r.add_argument("--model", default=la.DEFAULTS["model"])
     r.add_argument("--requires-cloud", action="store_true")
@@ -127,7 +151,8 @@ def main():
                          estimated_tokens=a.estimated_tokens, remaining_tokens=a.remaining_tokens)
         else:
             result = build(a.path, a.question, model=a.model, max_files=a.max_files,
-                           max_chars=a.max_chars, no_model=a.no_model, no_cache=a.no_cache)
+                           max_chars=a.max_chars, no_model=a.no_model, no_cache=a.no_cache,
+                           profile_name=a.profile, base=a.base, incremental=a.incremental)
             value = result.metrics()
             value["output"] = str(result.pack.output_path)
         print(json.dumps(value, ensure_ascii=False, indent=2))
