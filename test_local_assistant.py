@@ -11,7 +11,9 @@ from local_assistant import (
     fit_candidates,
     model_pack,
     cache_key,
+    deterministic_pack,
     estimate_tokens,
+    excerpt,
     generate_pack,
     is_text_file,
     load_config,
@@ -115,7 +117,27 @@ class LocalAssistantTests(unittest.TestCase):
 
     def test_fit_candidates_leaves_small_input_unchanged(self):
         selected = [Candidate(Path("a.md"), "a.md", "text", 1)]
-        self.assertIs(fit_candidates(selected, 1000), selected)
+        self.assertIs(fit_candidates(selected, 1000, []), selected)
+
+    def test_query_terms_strips_korean_particles(self):
+        self.assertEqual(query_terms("보스가 도발에 저항하는지"), ["보스", "도발", "저항"])
+
+    def test_excerpt_finds_answer_deep_in_file(self):
+        lines = [f"threat line {i}" for i in range(1000)]
+        lines[724] = "float resistance = config.tauntResistance;"
+        result = excerpt("\n".join(lines), ["threat", "resistance"], 2_000)
+        self.assertIn("config.tauntResistance", result)
+        self.assertRegex(result, r"\[lines \d+-741\]")
+        self.assertLessEqual(len(result), 2_000)
+
+    def test_excerpt_without_match_uses_start_and_short_file_is_whole(self):
+        self.assertEqual(excerpt("abcdef" * 100, ["zzz"], 50), ("abcdef" * 100)[:50])
+        self.assertEqual(excerpt("short", ["zzz"], 50), "short")
+
+    def test_no_model_pack_shows_matching_part(self):
+        text = "\n".join(["filler text here"] * 900 + ["def retry_save(): pass"])
+        item = Candidate(Path("a.py"), "a.py", text[:100], 1, text)
+        self.assertIn("def retry_save()", deterministic_pack("retry_save", [item]))
 
 
 if __name__ == "__main__":
