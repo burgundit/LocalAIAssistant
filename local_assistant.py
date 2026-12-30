@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import urllib.error
 import urllib.request
@@ -19,7 +20,7 @@ from pathlib import Path
 
 
 TEXT_EXTENSIONS = {
-    ".cs", ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".swift",
+    ".cs", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".kt", ".swift",
     ".go", ".rs", ".cpp", ".cc", ".c", ".h", ".hpp", ".rb", ".php",
     ".ps1", ".sh", ".sql", ".html", ".css", ".scss", ".json", ".toml",
     ".yaml", ".yml", ".xml", ".md", ".txt", ".ini", ".cfg", ".gradle",
@@ -30,7 +31,7 @@ SENSITIVE_FILENAMES = {
     "credentials.json", "secrets.json", "settings.local.json", "id_rsa", "id_ed25519",
 }
 IGNORED_DIRS = {
-    ".git", ".idea", ".vs", ".vscode", ".local-ai", "node_modules", "vendor",
+    ".git", ".idea", ".vs", ".vscode", ".local-ai", ".lumi", "node_modules", "vendor",
     "dist", "build", "bin", "obj", "target", "coverage", "library", "logs",
     "temp", "tmp", "packages", "__pycache__", ".pytest_cache", ".venv", "venv",
 }
@@ -187,7 +188,7 @@ def candidate_category(item: Candidate) -> str:
     if "test" in name or any(part in {"test", "tests", "spec", "specs"} for part in Path(relative).parts):
         return "tests"
     if item.path.suffix.lower() in {
-        ".cs", ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".swift",
+        ".cs", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".kt", ".swift",
         ".go", ".rs", ".cpp", ".cc", ".c", ".h", ".hpp", ".rb", ".php", ".sql",
     }:
         return "code"
@@ -203,6 +204,7 @@ def select_candidates(
     max_chars: int,
     max_chars_per_file: int,
     max_file_bytes: int,
+    *, only_paths=None, ignored_dirs=None, score_cache=None,
 ) -> tuple[list[Candidate], int, int]:
     """Scan once, rank matches, then reserve room for code, tests, docs, and config.
 
@@ -214,23 +216,27 @@ def select_candidates(
     scanned_tokens = 0
     scanned_files = 0
 
+    exclusions = IGNORED_DIRS if ignored_dirs is None else ignored_dirs
     for current_root, dirs, files in os.walk(root):
         base = Path(current_root)
         dirs[:] = [directory for directory in dirs
-                   if directory.lower() not in IGNORED_DIRS
+                   if directory.lower() not in exclusions
                    and not (base / directory).is_symlink()
                    and not getattr(base / directory, "is_junction", lambda: False)()]
         for filename in files:
             path = base / filename
             if path.is_symlink() or not is_text_file(path):
                 continue
+            relative = path.relative_to(root).as_posix()
+            if only_paths is not None and relative not in only_paths:
+                continue
             text = read_text(path, max_file_bytes)
             if text is None:
                 continue
-            relative = path.relative_to(root).as_posix()
             scanned_files += 1
-            scanned_tokens += estimate_tokens(text)
-            score = score_file(relative, text, terms)
+            score, count = (score_cache.score(relative, text, terms) if score_cache is not None
+                            else (score_file(relative, text, terms), estimate_tokens(text)))
+            scanned_tokens += count
             if score > 0:
                 candidates.append(Candidate(path, relative, text, score))
 
@@ -263,20 +269,31 @@ def select_candidates(
     return selected, scanned_files, scanned_tokens
 
 
+class LocalNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def local_opener():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalNoRedirect())
+
+
 def ollama_request(endpoint: str, payload: dict, timeout: int = 600) -> dict:
     """Call Ollama's local HTTP API; no cloud API key or external upload is used."""
+    if "cloud" in str(payload.get("model", "")).lower():
+        raise ValueError("Lumi local execution does not allow cloud model tags")
     request = urllib.request.Request(
         f"http://127.0.0.1:11434{endpoint}",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with local_opener().open(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 def ollama_tags(timeout: int = 5) -> dict:
-    with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=timeout) as response:
+    with local_opener().open("http://127.0.0.1:11434/api/tags", timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -429,7 +446,7 @@ def setting(args: argparse.Namespace, config: dict, name: str):
 def cache_key(question: str, model: str, selected: list[Candidate]) -> str:
     """Invalidate cached summaries whenever the question, model, or source changes."""
     digest = hashlib.sha256()
-    digest.update(b"local-assistant-v5\0")
+    digest.update(b"local-assistant-v6\0")
     digest.update(model.encode("utf-8"))
     digest.update(b"\0")
     digest.update(question.encode("utf-8"))
@@ -438,6 +455,10 @@ def cache_key(question: str, model: str, selected: list[Candidate]) -> str:
         digest.update(item.relative.encode("utf-8"))
         digest.update(b"\0")
         digest.update(item.text.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(getattr(item, "source", item.text).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(str(getattr(item, "score", "")).encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -522,6 +543,21 @@ class Pack:
     cache_hit: bool
 
 
+def atomic_write_text(path: Path, content: str):
+    """Avoid partially written summaries if multiple agents or a crash intervene."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".lumi-", delete=False)
+    temp = Path(handle.name)
+    try:
+        with handle:
+            handle.write(content)
+        os.replace(temp, path)
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
 def generate_pack(
     root: Path,
     question: str,
@@ -533,10 +569,12 @@ def generate_pack(
     max_file_bytes: int,
     no_model: bool,
     no_cache: bool,
+    *, only_paths=None, ignored_dirs=None, score_cache=None,
 ) -> Pack:
     """Build a context pack; shared by the CLI and the MCP server so both stay in sync."""
     selected, scanned_files, scanned_tokens = select_candidates(
-        root, question, max_files, max_chars, max_chars_per_file, max_file_bytes
+        root, question, max_files, max_chars, max_chars_per_file, max_file_bytes,
+        only_paths=only_paths, ignored_dirs=ignored_dirs, score_cache=score_cache
     )
     if not selected:
         raise LookupError("질문과 관련된 텍스트 파일을 찾지 못했습니다.")
@@ -553,7 +591,7 @@ def generate_pack(
         content = model_pack(question, selected, model)
         if not no_cache:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(content, encoding="utf-8")
+            atomic_write_text(cache_path, content)
     else:
         content = deterministic_pack(question, selected)
 
@@ -576,7 +614,7 @@ def generate_pack(
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     final_content = content + metadata
-    output_path.write_text(final_content, encoding="utf-8")
+    atomic_write_text(output_path, final_content)
 
     return Pack(
         content=final_content,

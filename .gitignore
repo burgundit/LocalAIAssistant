@@ -1,3 +1,10 @@
 .local-ai/
 __pycache__/
 *.pyc
+
+# Local runtime artifacts must remain outside any Git repository.
+.lumi/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+lumi-pc-report.json

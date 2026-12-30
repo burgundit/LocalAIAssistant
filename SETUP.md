@@ -266,3 +266,14 @@ python lumi_hybrid.py plan
 python lumi_hybrid.py pack --path . --question "cache_key 동작 확인" --no-model
 python -m unittest discover -v
 ```
+
+### Lumi 런타임과 PC 실측
+
+[LUMI_RUNTIME.md](LUMI_RUNTIME.md)의 설치·검증·개인 릴레이 설정 절을
+참고합니다.
+
+```powershell
+powershell -NoProfile -File .\Verify-LumiPC.ps1 -InstallDependencies
+```
+
+실측 보고서는 사용자 폴더의 `.lumi/lumi-pc-report.json`에만 기록합니다.

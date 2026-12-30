@@ -10,6 +10,7 @@ summarizing then happen on the local machine via local_ai_pack.
 from __future__ import annotations
 
 import json
+import sqlite3
 import urllib.error
 from pathlib import Path
 
@@ -17,6 +18,23 @@ from mcp.server.fastmcp import FastMCP
 
 import local_assistant as la
 import lumi_hybrid as hybrid
+from lumi_queue import home, Storage
+from lumi_crypto import open_envelope
+from lumi_runtime import queue_access, submit
+
+
+def metric_store():
+    return Storage(home() / "runtime.sqlite")
+
+
+def record_pack(result):
+    try:
+        m = result.metrics()
+        metric_store().record(result.mode, m["legacy_pack_estimated_tokens"],
+                              m["delivered_estimated_tokens"], cache_hit=m["cache_hit"])
+    except (OSError, ValueError, sqlite3.Error):
+        pass  # Metrics must never prevent local assistance.
+
 
 mcp = FastMCP("lumi")
 ASK_OUTPUT_TOKENS = 1500
@@ -54,6 +72,8 @@ def local_ai_ask(question: str, model: str = la.DEFAULTS["model"]) -> str:
     Do NOT use it for questions that depend on this project's actual code -
     use local_ai_pack for those instead.
     """
+    if not hybrid.local_ready(model):
+        return "로컬 모델 준비되지 않음. local_ai_doctor로 상태를 확인하세요."
     try:
         result = la.ollama_request(
             "/api/generate",
@@ -70,6 +90,11 @@ def local_ai_ask(question: str, model: str = la.DEFAULTS["model"]) -> str:
         )
     except (OSError, urllib.error.URLError) as error:
         return f"로컬 Ollama 호출 실패: {error}. local_ai_doctor로 상태를 확인하세요."
+    try:
+        metric_store().record("local_ask", input_tokens=result.get("prompt_eval_count"),
+                              output_tokens=result.get("eval_count"))
+    except (OSError, ValueError, sqlite3.Error):
+        pass
     return result["response"].strip()
 
 
@@ -81,6 +106,9 @@ def local_ai_pack(
     max_files: int | None = None,
     max_chars: int | None = None,
     no_model: bool = False,
+    profile: str = "default",
+    base: str | None = None,
+    incremental: bool = True,
 ) -> str:
     """Lumi: scan a project locally and return a compact evidence-based pack.
 
@@ -99,10 +127,11 @@ def local_ai_pack(
 
     try:
         result = hybrid.build(root, question, model=model, max_files=max_files,
-                              max_chars=max_chars, no_model=no_model)
+                              max_chars=max_chars, no_model=no_model,profile_name=profile,base=base,incremental=incremental)
     except (LookupError, OSError, KeyError, ValueError, TypeError) as error:
         return f"루미 컨텍스트 팩 실패: {error}"
 
+    record_pack(result)
     return result.wire_content()
 
 
@@ -125,6 +154,44 @@ def local_ai_route(
                                   urgent=urgent, estimated_tokens=estimated_tokens,
                                   cloud_authorized=cloud_authorized,
                                   remaining_tokens=remaining_tokens), ensure_ascii=False)
+
+
+@mcp.tool()
+def local_ai_submit(kind: str, project: str = "", question: str = "",
+                    no_model: bool = False, remote: bool = False) -> str:
+    """Submit encrypted local-only work: doctor, pack, ask, github, handoff. Project
+    aliases and remote access must already be permitted by the PC owner.
+    Does not run cloud calls or modify source files. Poll local_ai_status.
+    """
+    if kind not in {"doctor", "pack", "ask", "github", "handoff"}:
+        return "Unsupported job kind"
+    try:
+        queue, key, _, _ = queue_access(remote)
+        payload = {"kind": kind, "no_model": no_model}
+        if project: payload["project"] = project
+        if question: payload["question"] = question
+        return json.dumps(submit(queue, key, payload, remote=remote), ensure_ascii=False)
+    except (OSError, ValueError, RuntimeError):
+        return "Queue unavailable or submission rejected; use runtime CLI to inspect."
+
+
+@mcp.tool()
+def local_ai_status(job_id: str, remote: bool = False) -> str:
+    """Read a job state and decrypt its result locally; never triggers execution."""
+    try:
+        queue, key, _, _ = queue_access(remote)
+        value = queue.status(job_id)
+        if value and value.get("result"):
+            value["result"] = open_envelope(job_id, "result", value["result"], key)
+        return json.dumps(value, ensure_ascii=False)
+    except Exception:
+        return "Job unavailable or result authentication failed."
+
+
+@mcp.tool()
+def local_ai_metrics() -> str:
+    """Return numeric usage summaries; no question, path, code or secret is logged."""
+    return json.dumps(metric_store().metrics(), ensure_ascii=False)
 
 
 if __name__ == "__main__":
