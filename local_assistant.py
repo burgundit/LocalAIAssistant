@@ -199,6 +199,30 @@ def candidate_category(item: Candidate) -> str:
     return "config"
 
 
+def iter_scan_paths(root: Path, *, only_paths=None, ignored_dirs=None):
+    """Enumerate safe source paths without reading their contents."""
+    exclusions = (IGNORED_DIRS if ignored_dirs is None else ignored_dirs) | lumi_scope.PRIVATE_DIRS
+    allowed_dirs = None
+    if only_paths is not None:
+        allowed_dirs = {parent.as_posix() for relative in only_paths
+                        for parent in Path(relative).parents}
+    for current_root, dirs, files in os.walk(root):
+        base = Path(current_root)
+        dirs[:] = [directory for directory in dirs
+                   if directory.lower() not in exclusions
+                   and (allowed_dirs is None or (base / directory).relative_to(root).as_posix() in allowed_dirs)
+                   and not (base / directory).is_symlink()
+                   and not getattr(base / directory, "is_junction", lambda: False)()]
+        for filename in files:
+            path = base / filename
+            if path.is_symlink() or not path.is_file() or not is_text_file(path):
+                continue
+            relative = path.relative_to(root).as_posix()
+            if (only_paths is not None and relative not in only_paths) or not lumi_scope.safe_relative(relative):
+                continue
+            yield path, relative
+
+
 def select_candidates(
     root: Path,
     question: str,
@@ -218,34 +242,16 @@ def select_candidates(
     scanned_tokens = 0
     scanned_files = 0
 
-    exclusions = (IGNORED_DIRS if ignored_dirs is None else ignored_dirs) | lumi_scope.PRIVATE_DIRS
-    allowed_dirs = None
-    if only_paths is not None:
-        allowed_dirs = {parent.as_posix() for relative in only_paths
-                        for parent in Path(relative).parents}
-    for current_root, dirs, files in os.walk(root):
-        base = Path(current_root)
-        dirs[:] = [directory for directory in dirs
-                   if directory.lower() not in exclusions
-                   and (allowed_dirs is None or (base / directory).relative_to(root).as_posix() in allowed_dirs)
-                   and not (base / directory).is_symlink()
-                   and not getattr(base / directory, "is_junction", lambda: False)()]
-        for filename in files:
-            path = base / filename
-            if path.is_symlink() or not is_text_file(path):
-                continue
-            relative = path.relative_to(root).as_posix()
-            if (only_paths is not None and relative not in only_paths) or not lumi_scope.safe_relative(relative):
-                continue
-            text = read_text(path, max_file_bytes)
-            if text is None or lumi_scope.contains_secret(text):
-                continue
-            scanned_files += 1
-            score, count = (score_cache.score(relative, text, terms) if score_cache is not None
-                            else (score_file(relative, text, terms), estimate_tokens(text)))
-            scanned_tokens += count
-            if score > 0:
-                candidates.append(Candidate(path, relative, text, score))
+    for path, relative in iter_scan_paths(root, only_paths=only_paths, ignored_dirs=ignored_dirs):
+        text = read_text(path, max_file_bytes)
+        if text is None or lumi_scope.contains_secret(text):
+            continue
+        scanned_files += 1
+        score, count = (score_cache.score(relative, text, terms) if score_cache is not None
+                        else (score_file(relative, text, terms), estimate_tokens(text)))
+        scanned_tokens += count
+        if score > 0:
+            candidates.append(Candidate(path, relative, text, score))
 
     candidates.sort(key=lambda item: (-item.score, len(item.relative), item.relative.lower()))
     # Seed each category with its best match so a useful answer has both context
