@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,77 @@ class HybridIntegrationTests(unittest.TestCase):
                 self.skipTest("symlinks unavailable")
             result = h.build(self.root, "retry_save", no_model=True)
             self.assertNotIn("synthetic secret", result.pack.content)
+
+    def test_custom_pack_in_reserved_directory(self):
+        target = self.root / ".local-ai" / "custom.md"
+        (self.root / ".localassistant.json").write_text(
+            json.dumps({"output": ".local-ai/custom.md"}), encoding="utf-8")
+        result = h.build(self.root, "retry_save", no_model=True, no_cache=True)
+        self.assertEqual(result.pack.output_path, target.resolve())
+        self.assertTrue(target.is_file())
+        # Overwriting a prior generated pack at its authorized destination is normal.
+        h.build(self.root, "retry_save", no_model=True, no_cache=True, output=target)
+        self.assertIn("retry_save", target.read_text(encoding="utf-8"))
+
+    def test_repo_output_config_cannot_overwrite_other_files(self):
+        original = self.root / "README.md"
+        original.write_text("original", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / "outside.md"
+            target.write_text("original-outside", encoding="utf-8")
+            for value in (str(target), "../outside.md", "README.md",
+                          ".local-ai/../README.md", ".local-ai/not-a-pack.py",
+                          ".local-ai/child/pack.md"):
+                with self.subTest(output=value):
+                    (self.root / ".localassistant.json").write_text(
+                        json.dumps({"output": value}), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        h.build(self.root, "retry_save", no_model=True, no_cache=True)
+                    self.assertEqual(target.read_text(encoding="utf-8"), "original-outside")
+                    self.assertEqual(original.read_text(encoding="utf-8"), "original")
+
+    def test_output_link_parent_and_file_are_rejected(self):
+        with tempfile.TemporaryDirectory() as outside:
+            other = Path(outside)
+            target = other / "pack.md"
+            target.write_text("original", encoding="utf-8")
+            directory = self.root / ".local-ai"
+            try:
+                directory.symlink_to(other, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks unavailable")
+            with self.assertRaises(ValueError):
+                h.build(self.root, "retry_save", no_model=True, no_cache=True,
+                        output=directory / "pack.md")
+            directory.unlink()
+            directory.mkdir()
+            try:
+                (directory / "pack.md").symlink_to(target)
+            except OSError:
+                self.skipTest("symlinks unavailable")
+            with self.assertRaises(ValueError):
+                h.build(self.root, "retry_save", no_model=True, no_cache=True,
+                        output=directory / "pack.md")
+            self.assertEqual(target.read_text(encoding="utf-8"), "original")
+
+    def test_worker_preserves_private_output_and_ignores_repo_config(self):
+        (self.root / ".localassistant.json").write_text(
+            json.dumps({"output": "README.md"}), encoding="utf-8")
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / "packs" / "context-pack.md"
+            result = h.build(self.root, "retry_save", no_model=True, no_cache=True,
+                             worker=True, output=target)
+            self.assertEqual(result.pack.output_path, target.resolve())
+            self.assertTrue(target.is_file())
+            self.assertFalse((self.root / "README.md").exists())
+
+    def test_classic_pack_rejects_unsafe_output(self):
+        target = self.root / "README.md"
+        target.write_text("original", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            la.generate_pack(self.root, "retry_save", "unused", str(target),
+                             5, 10000, 5000, 100000, True, True)
+        self.assertEqual(target.read_text(encoding="utf-8"), "original")
 
     def test_mcp_integration(self):
         try:
