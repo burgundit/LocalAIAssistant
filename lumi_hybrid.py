@@ -83,6 +83,12 @@ def build(root: Path, question: str, *, model: str | None = None,
     if not root.is_dir():
         raise ValueError("Project directory does not exist.")
     cfg = {} if worker else la.load_config(root)
+    if worker and output is None:
+        raise ValueError("Worker requires an explicitly configured private output path")
+    # Only the internal worker may choose a private destination outside .local-ai.
+    output_dir = output.parent if worker else None
+    destination = str(output or cfg.get("output", la.DEFAULTS["output"]))
+    la.resolve_output(root, destination, output_dir=output_dir)
     import lumi_projects as projects
     from lumi_scope import scan_scope
     only_paths = projects.changed_paths(root, base) if base is not None else None
@@ -108,9 +114,10 @@ def build(root: Path, question: str, *, model: str | None = None,
     mode = "local_model" if use_model else ("extract_requested" if no_model else "extract_offline")
     index = projects.ScoreCache(root) if incremental and not no_cache else None
     def generate(extract):
-        return la.generate_pack(root, question, selected_model, str(output or setting("output")),
+        return la.generate_pack(root, question, selected_model, destination,
                                 *limits, no_model=extract, no_cache=no_cache,
-                                only_paths=only_paths, ignored_dirs=exclusions, score_cache=index)
+                                only_paths=only_paths, ignored_dirs=exclusions, score_cache=index,
+                                output_dir=output_dir)
     try:
         try:
             pack = generate(not use_model)

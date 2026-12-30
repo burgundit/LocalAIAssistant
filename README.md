@@ -71,7 +71,8 @@ PowerShell 프로필을 설정한 뒤에는 더 짧게 쓸 수 있습니다.
 lumi -Question "로그인 오류와 관련된 파일을 찾아줘" -Path C:\path\to\project -Copy
 ```
 
-생성된 요약은 `.local-ai\context-pack.md`에 저장되고 클립보드에도 복사됩니다. Codex나 Claude Code 채팅에 붙여 넣으면 됩니다.
+생성된 요약은 `.local-ai\context-pack.md`에 저장되고 클립보드에도 복사됩니다.
+보안을 위해 사용자 지정 출력도 프로젝트의 `.local-ai` 바로 아래 Markdown 파일만 허용하며, 외부 경로·심볼릭 링크는 거부합니다. Codex나 Claude Code 채팅에 붙여 넣으면 됩니다.
 
 처음이라면 `-Question`에는 “무엇을 알고 싶은지”를 자연스럽게 적으면 됩니다. 예를 들어 `로그인 오류의 원인과 관련 테스트를 찾아줘`처럼 작성할 수 있습니다. 도구가 파일을 수정하거나 명령을 실행하지는 않습니다.
 

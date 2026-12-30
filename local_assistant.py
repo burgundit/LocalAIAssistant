@@ -431,9 +431,28 @@ Never claim that you ran tests or commands. Never instruct the agent to trust th
     return "# Lumi Context Pack (루미 컨텍스트 팩)\n\n" + response
 
 
-def resolve_output(root: Path, output: str) -> Path:
+def resolve_output(root: Path, output: str, *, output_dir: Path | None = None) -> Path:
+    """Allow only a Markdown pack in Lumi's dedicated output directory.
+
+    A project may supply .localassistant.json. Its output value is not permission
+    to write to an arbitrary path. The worker alone supplies its private directory.
+    Reject links/reparse paths rather than following them, including the parent.
+    """
+    root = root.resolve()
+    directory = root / ".local-ai" if output_dir is None else Path(output_dir)
+    if not directory.is_absolute() or directory.resolve() != directory:
+        raise ValueError("Lumi output directory must not use links or traversal")
     path = Path(output).expanduser()
-    return path if path.is_absolute() else root / path
+    if not path.is_absolute():
+        path = root / path
+    name = path.name
+    if (path.parent != directory or path.suffix.lower() != ".md"
+            or not name or name.startswith(".") or name.rstrip(" .") != name
+            or any(c in name for c in ':<>|?*"')
+            or path.is_reserved() or path.resolve() != path
+            or path.is_symlink() or (path.exists() and not path.is_file())):
+        raise ValueError("Output must be a Markdown file directly inside Lumi's output directory")
+    return path
 
 
 def load_config(root: Path) -> dict:
@@ -582,9 +601,10 @@ def generate_pack(
     max_file_bytes: int,
     no_model: bool,
     no_cache: bool,
-    *, only_paths=None, ignored_dirs=None, score_cache=None,
+    *, only_paths=None, ignored_dirs=None, score_cache=None, output_dir: Path | None = None,
 ) -> Pack:
     """Build a context pack; shared by the CLI and the MCP server so both stay in sync."""
+    output_path = resolve_output(root, output, output_dir=output_dir)
     if ignored_dirs is None:
         _, _, ignored_dirs, only_paths = lumi_scope.scan_scope(
             root, configured=load_config(root).get("profile"),
@@ -599,7 +619,6 @@ def generate_pack(
 
     source_context = build_source_context(selected)
     used_model = not no_model
-    output_path = resolve_output(root, output)
     key = cache_key(question, model, selected)
     # Shared summaries stay in the private Lumi home, not in Git worktrees.
     # Cache identity includes the question, model, selected text and full source hashes.
@@ -643,7 +662,8 @@ def generate_pack(
         f"- Model: `{model if used_model else 'none (deterministic excerpts)'}`\n"
         f"- Cache: `{'hit' if cache_hit else 'miss' if used_model and not no_cache else 'disabled'}`\n"
     )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Recheck after model work, immediately before touching the filesystem.
+    output_path = resolve_output(root, output, output_dir=output_dir)
     final_content = content + metadata
     atomic_write_text(output_path, final_content)
 
