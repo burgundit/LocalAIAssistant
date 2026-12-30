@@ -41,7 +41,7 @@ STOP_WORDS = {
 DEFAULTS = {
     "model": "qwen2.5-coder:7b",
     "output": ".local-ai/context-pack.md",
-    "max_files": 16,
+    "max_files": 5,
     "max_chars": 80_000,
     "max_chars_per_file": 20_000,
     "max_file_bytes": 300_000,

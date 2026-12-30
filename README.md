@@ -23,6 +23,13 @@ Claude Code와는 복사·붙여넣기 없이 MCP 서버(`local_ai_mcp_server.py
 저장소 근거가 필요한 질문만 컨텍스트 팩을 거쳐 처리합니다. 자세한 설정은 [SETUP.md](SETUP.md)의
 "Claude Code 자동 연동" 절을 참고하세요.
 
+모든 프로젝트에서 Claude Code와 Codex가 루미를 쓰게 하려면 한 번만 실행합니다.
+
+```powershell
+python -m pip install -r requirements.txt
+python setup_global.py
+```
+
 ## 이런 분에게 적합합니다
 
 - Ollama를 처음 설치하고 어디에 활용할지 찾는 분
@@ -97,8 +104,8 @@ RTX 5070 12GB에서는 7B 모델이 속도와 품질의 균형이 좋습니다.
 
 | PC 범위 | 예시 | 시작 모델 | 권장 설정 |
 | --- | --- | --- | --- |
-| CPU 전용·입문 | RAM 16GB, GPU 없음 | `qwen2.5-coder:3b` | `max-files 6`, `max-chars 30000` |
-| 보급형 GPU | VRAM 6–8GB, RAM 16GB | `qwen2.5-coder:7b` | `max-files 10`, `max-chars 50000` |
+| CPU 전용·입문 | RAM 16GB, GPU 없음 | `qwen2.5-coder:3b` | `max-chars 30000` |
+| 보급형 GPU | VRAM 6–8GB, RAM 16GB | `qwen2.5-coder:7b` | `max-chars 50000` |
 | 일반적인 추천 | VRAM 10–12GB, RAM 32GB | `qwen2.5-coder:7b` | 기본값 그대로 사용 |
 | 고사양 | VRAM 16GB 이상, RAM 32–64GB | `qwen2.5-coder:14b` 또는 최신 Ollama 권장 모델 | 모델별 컨텍스트 한도 확인 |
 
@@ -106,7 +113,7 @@ RTX 5070 12GB에서는 7B 모델이 속도와 품질의 균형이 좋습니다.
 
 ```powershell
 ollama pull qwen2.5-coder:3b
-.\Ask-LocalAssistant.ps1 -Question "설정 로딩 흐름을 찾아줘" -Path C:\path\to\project -Model qwen2.5-coder:3b -MaxFiles 6 -Copy
+.\Ask-LocalAssistant.ps1 -Question "설정 로딩 흐름을 찾아줘" -Path C:\path\to\project -Model qwen2.5-coder:3b -MaxChars 30000 -Copy
 ```
 
 고사양 PC에서 14B 모델을 쓰려면 먼저 모델을 받고 같은 방식으로 `-Model qwen2.5-coder:14b`를 지정합니다. 느리거나 메모리가 부족하면 7B로 돌아오면 됩니다.
@@ -137,7 +144,7 @@ ollama pull qwen2.5-coder:7b
 4. Ollama가 코드 사실, 관련 심볼, 위험, 확인할 테스트 중심으로 압축합니다.
 5. 원본 후보 크기와 최종 컨텍스트 팩의 추정 토큰 수를 비교합니다.
 
-기본 입력 예산은 총 80,000자, 파일당 20,000자로 제한됩니다. 32K 컨텍스트 모델에 프롬프트와 출력 여유를 남기면서 큰 문서 하나가 예산을 독점하지 않게 합니다.
+기본값은 관련 파일 5개, 총 80,000자, 파일당 20,000자입니다. 파일이 부족하면 `-MaxFiles 10`처럼 늘립니다. 32K 컨텍스트 모델에 프롬프트와 출력 여유를 남기면서 큰 문서 하나가 예산을 독점하지 않게 합니다.
 
 `.env`, 자격 증명 JSON, 로컬 설정, 개인키·인증서 파일은 기본적으로 읽지 않습니다.
 
@@ -145,6 +152,7 @@ ollama pull qwen2.5-coder:7b
 
 - `local_assistant.py`: 파일 검색, 관련도 계산, Ollama 호출, 요약·캐시 생성
 - `local_ai_mcp_server.py`: 같은 기능을 MCP 도구(`local_ai_ask`, `local_ai_pack`, `local_ai_doctor`)로 Claude Code에 노출
+- `setup_global.py`: 이 PC의 모든 프로젝트에서 Claude Code와 Codex가 루미를 쓰도록 한 번에 연결
 - `.mcp.json`: 이 저장소 안에서 바로 MCP 서버를 등록해 볼 수 있는 예시 설정
 - `Ask-LocalAssistant.ps1`: 초보자가 PowerShell에서 질문을 입력하는 실행 래퍼
 - `Start-LocalAssistant.ps1`: Python·Ollama 연결과 모델 설치 상태 점검
