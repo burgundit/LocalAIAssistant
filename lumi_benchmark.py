@@ -19,7 +19,7 @@ def cases(root):
         # answer objective and non-inferable without looking at the evidence.
         content=("# unrelated implementation detail\n"*45+
                  f'def {task}():\n    return "LUMI_RESULT_{9317+i*173}"\n')
-        (root/f"example_{i}.py").write_text(content,encoding="utf-8")
+        (root/f"example_{i}.py").write_text(content,encoding="utf-8",newline="\n")
     full="\n".join(f"--- {p.name} ---\n"+p.read_text(encoding="utf-8")
                    for p in sorted(root.glob("*.py")))
     for i,task in enumerate(TASKS):

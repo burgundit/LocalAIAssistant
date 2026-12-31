@@ -88,7 +88,7 @@ class ProjectTests(unittest.TestCase):
         store=Storage(self.root.parent/"metrics.sqlite")
         store.record("extract_offline",1000,200)
         p=write_dashboard(store)
-        text=p.read_text()
+        text=p.read_text(encoding="utf-8")
         self.assertIn("80.0%",text)
         self.assertNotIn(str(self.root),text)
 
