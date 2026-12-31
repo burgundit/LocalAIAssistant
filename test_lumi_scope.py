@@ -17,7 +17,13 @@ class ScopeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "repo"
         self.root.mkdir()
-        env = patch.dict(os.environ, {"LUMI_HOME": str(self.root.parent / "home")})
+        # The developer's global ignore rules (e.g. dist/) must not change fixtures.
+        env = patch.dict(os.environ, {
+            "LUMI_HOME": str(self.root.parent / "home"),
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.excludesFile",
+            "GIT_CONFIG_VALUE_0": str(self.root.parent / "no-global-ignore"),
+        })
         env.start()
         self.addCleanup(env.stop)
 

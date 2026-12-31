@@ -27,7 +27,10 @@ class LocalTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)/"repo"
         self.root.mkdir()
-        env=patch.dict(os.environ,{"LUMI_HOME":str(self.root.parent/"home")})
+        # The developer's global ignore rules (e.g. dist/) must not change fixtures.
+        env=patch.dict(os.environ,{"LUMI_HOME":str(self.root.parent/"home"),
+                                   "GIT_CONFIG_COUNT":"1","GIT_CONFIG_KEY_0":"core.excludesFile",
+                                   "GIT_CONFIG_VALUE_0":str(self.root.parent/"no-global-ignore")})
         env.start();self.addCleanup(env.stop)
 
     def write(self,path,text):
@@ -229,7 +232,7 @@ class LocalTests(unittest.TestCase):
         path=Path(os.environ["LUMI_HOME"])/"usage-comparison-claude.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(report))
-        html=dashboard.write_dashboard(s).read_text()
+        html=dashboard.write_dashboard(s).read_text(encoding="utf-8")
         self.assertIn("50.0%",html)
         self.assertIn("Development checks",html)
         self.assertNotIn(str(self.root),html)
